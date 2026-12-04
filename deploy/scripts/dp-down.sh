@@ -16,6 +16,6 @@ for group in "$@"; do
   if [[ "$group" == core ]]; then
     docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core stop gateway hiveserver2 hive-metastore nodemanager resourcemanager datanode namenode mysql
   else
-    docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile realtime stop kafka flink-jobmanager flink-taskmanager clickhouse
+    docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime stop kafka flink-jobmanager flink-taskmanager clickhouse
   fi
 done
