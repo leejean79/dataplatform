@@ -281,7 +281,7 @@ services:
     depends_on:
       flink-jobmanager: {condition: service_healthy}
     healthcheck:
-      test: [CMD-SHELL, 'curl -fsS http://flink-jobmanager:8081/taskmanagers | grep -q taskmanagers']
+      test: [CMD-SHELL, 'curl -fsS http://flink-jobmanager:8081/taskmanagers | grep -q slotsNumber']
       interval: 20s
       timeout: 10s
       retries: 15
