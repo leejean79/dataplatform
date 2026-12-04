@@ -208,4 +208,4 @@ bash deploy/scripts/dp-health.sh realtime
 bash deploy/scripts/dp-down.sh realtime
 ```
 
-Kafka 使用 KRaft 单节点配置，容器内客户端地址为 `kafka:9092`，服务器本机地址为 `127.0.0.1:19092`。Flink 使用 Java 8 官方镜像并复用 Hadoop 3.3.6 客户端，检查点目录为 `hdfs://namenode:8020/flink/checkpoints`。ClickHouse 使用 `dp` 数据库和 `dp` 账号，密码通过环境变量传入。Flink 的连接器目录保持官方发行包原样；本任务不部署连接器。
+Kafka 使用 KRaft 单节点配置，容器内客户端地址为 `kafka:9092`，服务器本机地址为 `127.0.0.1:19092`。Flink 使用 Java 8 官方镜像并复用 Hadoop 3.3.6 客户端，检查点目录为 `hdfs://namenode:8020/flink/checkpoints`。ClickHouse 使用 `dp` 数据库和 `dp` 账号，密码通过环境变量传入。`dp-up.sh realtime` 在服务健康后以该账号执行 `CREATE DATABASE IF NOT EXISTS dp`，用于补齐首次初始化已被既有持久化目录跳过的情况。Flink 的连接器目录保持官方发行包原样；本任务不部署连接器。
