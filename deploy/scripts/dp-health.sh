@@ -28,14 +28,14 @@ if [[ "$group" == realtime ]]; then
   check kafka 'Kafka 能够列出主题' /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
   if timeout -k 5s 75s "${compose[@]}" exec -T --interactive=false flink-jobmanager bash -ec '
     response=$(curl -fsS http://localhost:8081/taskmanagers)
-    tasks=$(printf "%s" "$response" | grep -o '"taskmanagers":\[[^]]*' | grep -o '"id"' || true)
-    count=$(printf "%s\n" "$tasks" | grep -c '"id"' || true)
-    slots=$(printf "%s" "$response" | grep -o '"slotsNumber":[0-9]*' | cut -d: -f2 | awk '{s+=$1} END {print s+0}')
-    free=$(printf "%s" "$response" | grep -o '"freeSlots":[0-9]*' | cut -d: -f2 | awk '{s+=$1} END {print s+0}')
+    tasks=$(printf "%s" "$response" | grep -o "\"taskmanagers\":\\[[^]]*" | grep -o "\"id\"" || true)
+    count=$(printf "%s\n" "$tasks" | grep -c "\"id\"" || true)
+    slots=$(printf "%s" "$response" | grep -o "\"slotsNumber\":[0-9]*" | cut -d: -f2 | awk '{s+=$1} END {print s+0}')
+    free=$(printf "%s" "$response" | grep -o "\"freeSlots\":[0-9]*" | cut -d: -f2 | awk '{s+=$1} END {print s+0}')
     echo "任务管理器数量=$count 任务槽总数=$slots 空闲任务槽数量=$free"
     test "$count" -eq 1 && test "$slots" -eq 4
   '; then printf '[通过] flink-jobmanager：已注册任务管理器与任务槽检查通过\n'; else printf '[失败] flink-jobmanager：任务管理器与任务槽检查失败\n' >&2; failed=1; fi
-  check clickhouse '账号 dp 可查询且数据库 dp 存在' bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --query "SELECT name FROM system.databases WHERE name = '\''dp'\''" | grep -x dp'
+  check clickhouse '账号 dp 可查询且数据库 dp 存在' bash -o pipefail -c 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --query "SELECT name FROM system.databases" | grep -x dp'
   check gateway 'Flink 客户端可以连接作业管理器' flink list
   exit "$failed"
 fi
