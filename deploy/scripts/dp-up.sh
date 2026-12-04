@@ -18,6 +18,10 @@ if [[ " $* " == *" realtime "* ]]; then
   }
 fi
 for group in "$@"; do
-  docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile "$group" up -d --wait --wait-timeout 900
+  if [[ "$group" == realtime ]]; then
+    docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime up -d --wait --wait-timeout 900
+  else
+    docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core up -d --wait --wait-timeout 900
+  fi
   bash deploy/scripts/dp-health.sh "$group"
 done
