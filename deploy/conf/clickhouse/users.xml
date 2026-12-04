@@ -4,15 +4,4 @@
             <max_memory_usage>1717986918</max_memory_usage>
         </default>
     </profiles>
-    <users>
-        <dp>
-            <password from_env="CLICKHOUSE_PASSWORD"/>
-            <networks>
-                <ip>::/0</ip>
-            </networks>
-            <profile>default</profile>
-            <quota>default</quota>
-            <access_management>1</access_management>
-        </dp>
-    </users>
 </clickhouse>
