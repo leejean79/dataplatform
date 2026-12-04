@@ -1,0 +1,5 @@
+jobmanager.rpc.address: flink-jobmanager
+jobmanager.memory.process.size: 900m
+taskmanager.memory.process.size: 1800m
+taskmanager.numberOfTaskSlots: 4
+state.checkpoints.dir: hdfs://namenode:8020/flink/checkpoints

@@ -1,6 +1,8 @@
-# 核心组环境与 Spark 接入（M0-01、M0-02）
+# 核心组、Spark 接入与实时组环境（M0-01、M0-02、M0-03）
 
 本目录实现 MySQL、NameNode、DataNode、ResourceManager、NodeManager、Hive Metastore、HiveServer2 和作业提交网关共八个服务。网关提供 Hadoop、Hive 和 Spark 3.5.7（Scala 2.12）客户端。正式设计见 `docs/01-环境与部署设计.md`。
+
+实时组包含 Kafka、Flink 独立集群与 ClickHouse。M0-03 只部署环境；实时作业构建和冒烟测试属于 M0-03B。
 
 ## 1. 准备服务器
 
@@ -194,3 +196,16 @@ Host dp-ecs
 在本地仓库根目录执行 `bash deploy/scripts/refresh-ecs-ip.sh --dry-run`，确认实例运行状态和当前公网地址后，再执行 `bash deploy/scripts/refresh-ecs-ip.sh`。后者同步已有主机段的 HostName 并执行 `ssh dp-ecs hostname`。查询、配置校验或连接失败时脚本返回非零；请保留 SSH 错误并停止后续远程操作。提交验收输出前将公网地址替换为 `<公网地址>`。
 
 查询失败时，脚本会在提示后保留最多三行经过筛选的 CLI 错误。若提示地域为空，请核对地域参数并确认调用未指定 `--mode AK`；若错误码表明访问被拒绝，请核对账号的 `ecs:DescribeInstances` 权限。提交排查记录时仅附脱敏后的错误行。
+
+## 实时组环境
+
+在服务器 `/opt/dataplatform` 执行以下命令。负责人须先将 `.env.example` 中的 `KAFKA_IMAGE`、`FLINK_IMAGE`、`FLINK_BASE_IMAGE`、`FLINK_VERSION`、`FLINK_DOWNLOAD_URL`、`CLICKHOUSE_IMAGE` 和 `CLICKHOUSE_PASSWORD` 加入 `deploy/.env`；密码必须替换示例值。核心组必须已经启动并健康，Hadoop 基础镜像必须已经构建。正常执行后四个实时服务均通过健康检查。失败时查看对应容器日志，不要修改或删除现有数据卷。
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime build flink-jobmanager
+bash deploy/scripts/dp-up.sh realtime
+bash deploy/scripts/dp-health.sh realtime
+bash deploy/scripts/dp-down.sh realtime
+```
+
+Kafka 使用 KRaft 单节点配置，容器内客户端地址为 `kafka:9092`，服务器本机地址为 `127.0.0.1:19092`。Flink 使用 Java 8 官方镜像并复用 Hadoop 3.3.6 客户端，检查点目录为 `hdfs://namenode:8020/flink/checkpoints`。ClickHouse 使用 `dp` 数据库和 `dp` 账号，密码通过环境变量传入。`dp-up.sh realtime` 在服务健康后以该账号执行 `CREATE DATABASE IF NOT EXISTS dp`，用于补齐首次初始化已被既有持久化目录跳过的情况。Flink 的连接器目录保持官方发行包原样；本任务不部署连接器。

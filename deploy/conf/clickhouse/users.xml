@@ -1,0 +1,7 @@
+<clickhouse>
+    <profiles>
+        <default>
+            <max_memory_usage>1717986918</max_memory_usage>
+        </default>
+    </profiles>
+</clickhouse>
