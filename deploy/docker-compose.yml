@@ -185,6 +185,8 @@ services:
         HIVE_IMAGE: ${HIVE_IMAGE}
         SPARK_VERSION: ${SPARK_VERSION:?请配置 Spark 版本}
         SPARK_DOWNLOAD_URL: ${SPARK_DOWNLOAD_URL:?请配置 Spark 下载地址}
+        FLINK_VERSION: ${FLINK_VERSION:?请配置 Flink 版本}
+        FLINK_DOWNLOAD_URL: ${FLINK_DOWNLOAD_URL:?请配置 Flink 下载地址}
     volumes:
       - ./conf/hadoop/capacity-scheduler.xml:/opt/hadoop/etc/hadoop/capacity-scheduler.xml:ro
       - ./conf/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
@@ -193,6 +195,7 @@ services:
       - ./conf/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
       - ./conf/hive:/etc/dp-hive:ro
       - ./conf/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./conf/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml:ro
     command: [gateway]
     mem_limit: 1g
     depends_on:
@@ -201,6 +204,110 @@ services:
       <<: *health
       timeout: 60s
       test: ["CMD-SHELL", "bash -c 'true >/dev/tcp/hiveserver2/10000'"]
+
+  kafka:
+    image: ${KAFKA_IMAGE:?请配置 Kafka 镜像}
+    profiles: [realtime]
+    mem_limit: 1536m
+    environment:
+      TZ: Asia/Shanghai
+      KAFKA_NODE_ID: 1
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
+    ports: ['127.0.0.1:19092:19092']
+    networks: [dp-net]
+    volumes:
+      - dp_kafka:/var/lib/kafka/data
+    healthcheck:
+      test: [CMD-SHELL, '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null']
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+
+  flink-jobmanager:
+    image: ${FLINK_IMAGE:?请配置 Flink 镜像}
+    build:
+      context: ./images/flink
+      args:
+        FLINK_BASE_IMAGE: ${FLINK_BASE_IMAGE:?请配置 Flink 基础镜像}
+        HADOOP_IMAGE: ${HADOOP_IMAGE}
+    profiles: [realtime]
+    command: jobmanager
+    mem_limit: 1g
+    environment:
+      TZ: Asia/Shanghai
+    ports: ['127.0.0.1:8081:8081']
+    networks: [dp-net]
+    volumes:
+      - ./conf/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./conf/hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./conf/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+      - ./conf/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml:ro
+    depends_on:
+      namenode: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'curl -fsS http://localhost:8081/overview >/dev/null']
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+
+  flink-taskmanager:
+    image: ${FLINK_IMAGE:?请配置 Flink 镜像}
+    profiles: [realtime]
+    command: taskmanager
+    mem_limit: 2g
+    environment:
+      TZ: Asia/Shanghai
+    networks: [dp-net]
+    volumes:
+      - ./conf/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./conf/hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./conf/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+      - ./conf/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml:ro
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'curl -fsS http://flink-jobmanager:8081/taskmanagers | grep -q taskmanagers']
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+
+  clickhouse:
+    image: ${CLICKHOUSE_IMAGE:?请配置 ClickHouse 镜像}
+    profiles: [realtime]
+    mem_limit: 2g
+    environment:
+      TZ: Asia/Shanghai
+      CLICKHOUSE_DB: dp
+      CLICKHOUSE_USER: dp
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 密码}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports: ['127.0.0.1:8123:8123', '127.0.0.1:9000:9000']
+    networks: [dp-net]
+    volumes:
+      - dp_clickhouse:/var/lib/clickhouse
+      - ./conf/clickhouse/users.xml:/etc/clickhouse-server/users.d/dp.xml:ro
+    healthcheck:
+      test: [CMD-SHELL, 'clickhouse-client --user dp --password "$${CLICKHOUSE_PASSWORD}" --query "SELECT 1" | grep -qx 1']
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
 
 networks:
   dp-net:
@@ -212,3 +319,5 @@ volumes:
   dp_datanode: {name: dp_datanode}
   dp_yarn_local: {name: dp_yarn_local}
   dp_yarn_logs: {name: dp_yarn_logs}
+  dp_kafka: {name: dp_kafka}
+  dp_clickhouse: {name: dp_clickhouse}
