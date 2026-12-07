@@ -11,13 +11,24 @@ for group in "$@"; do
 done
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 if [[ ! -f deploy/.env ]]; then echo '请先按 deploy/README.md 准备 deploy/.env。' >&2; exit 1; fi
-# 等待真实健康检查，不以容器正在运行为成功。Wait for health, not merely process state.
-if [[ " $* " == *" realtime "* ]]; then
-  docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core ps --status running --services | grep -qx gateway || {
-    echo '启动 realtime 前必须先启动 core。' >&2; exit 1;
-  }
-fi
+# 规范启动依赖顺序，并在单独启动 realtime 时验证 core 的深度健康状态。
+# Normalize dependency order and deeply check core when realtime is requested alone.
+requested_core=false
+requested_realtime=false
 for group in "$@"; do
+  if [[ "$group" == core ]]; then requested_core=true; fi
+  if [[ "$group" == realtime ]]; then requested_realtime=true; fi
+done
+if [[ "$requested_realtime" == true && "$requested_core" == false ]]; then
+  if ! bash deploy/scripts/dp-health.sh core; then
+    echo '启动 realtime 前必须通过 core 健康检查。' >&2
+    exit 1
+  fi
+fi
+groups=()
+if [[ "$requested_core" == true ]]; then groups+=(core); fi
+if [[ "$requested_realtime" == true ]]; then groups+=(realtime); fi
+for group in "${groups[@]}"; do
   if [[ "$group" == realtime ]]; then
     docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime up -d --wait --wait-timeout 900
     docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime exec -T clickhouse bash -ec \

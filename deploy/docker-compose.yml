@@ -220,6 +220,7 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -231,7 +232,7 @@ services:
     volumes:
       - dp_kafka:/var/lib/kafka/data
     healthcheck:
-      test: [CMD-SHELL, '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null']
+      test: [CMD, bash, -ec, 'true >/dev/tcp/localhost/9092']
       interval: 20s
       timeout: 10s
       retries: 15
@@ -296,12 +297,11 @@ services:
       CLICKHOUSE_DB: dp
       CLICKHOUSE_USER: dp
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 密码}
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports: ['127.0.0.1:8123:8123', '127.0.0.1:9000:9000']
     networks: [dp-net]
     volumes:
       - dp_clickhouse:/var/lib/clickhouse
-      - ./conf/clickhouse/users.xml:/etc/clickhouse-server/users.d/dp.xml:ro
+      - ./conf/clickhouse/server.xml:/etc/clickhouse-server/config.d/dp.xml:ro
     healthcheck:
       test: [CMD-SHELL, 'clickhouse-client --user dp --password "$${CLICKHOUSE_PASSWORD}" --query "SELECT 1" | grep -qx 1']
       interval: 20s

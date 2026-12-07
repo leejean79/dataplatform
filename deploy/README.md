@@ -199,10 +199,12 @@ Host dp-ecs
 
 ## 实时组环境
 
-在服务器 `/opt/dataplatform` 执行以下命令。负责人须先将 `.env.example` 中的 `KAFKA_IMAGE`、`FLINK_IMAGE`、`FLINK_BASE_IMAGE`、`FLINK_VERSION`、`FLINK_DOWNLOAD_URL`、`CLICKHOUSE_IMAGE` 和 `CLICKHOUSE_PASSWORD` 加入 `deploy/.env`；密码必须替换示例值。核心组必须已经启动并健康，Hadoop 基础镜像必须已经构建。正常执行后四个实时服务均通过健康检查。失败时查看对应容器日志，不要修改或删除现有数据卷。
+在服务器 `/opt/dataplatform` 执行以下命令。负责人须先将 `.env.example` 中的 `KAFKA_IMAGE`、`FLINK_IMAGE`、`FLINK_BASE_IMAGE`、`FLINK_VERSION`、`FLINK_DOWNLOAD_URL`、`CLICKHOUSE_IMAGE` 和 `CLICKHOUSE_PASSWORD` 加入 `deploy/.env`，并把 `GATEWAY_IMAGE` 更新为 `dp-gateway:spark3.5.7-flink1.20.3`；密码必须替换示例值。核心组必须已经启动并健康，Hadoop 基础镜像必须已经构建。正常执行后四个实时服务均通过健康检查。失败时查看对应容器日志，不要修改或删除现有数据卷。
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile realtime build flink-jobmanager
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core build gateway
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core up -d --no-deps --force-recreate --wait gateway
 bash deploy/scripts/dp-up.sh realtime
 bash deploy/scripts/dp-health.sh realtime
 bash deploy/scripts/dp-down.sh realtime
