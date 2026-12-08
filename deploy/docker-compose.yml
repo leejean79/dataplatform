@@ -196,6 +196,7 @@ services:
       - ./conf/hive:/etc/dp-hive:ro
       - ./conf/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - ./conf/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml:ro
+      - ./artifacts:/opt/dp-artifacts:ro
     command: [gateway]
     mem_limit: 1g
     depends_on:
@@ -273,6 +274,7 @@ services:
     mem_limit: 2g
     environment:
       TZ: Asia/Shanghai
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 密码}
     networks: [dp-net]
     volumes:
       - ./conf/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
@@ -309,6 +311,15 @@ services:
       retries: 15
       start_period: 60s
 
+  maven-build:
+    image: ${MAVEN_IMAGE:-maven:3.9.9-eclipse-temurin-8}
+    profiles: [build]
+    working_dir: /workspace
+    volumes:
+      - ..:/workspace
+      - dp_m2:/root/.m2
+    entrypoint: [mvn]
+
 networks:
   dp-net:
     name: dp-net
@@ -321,3 +332,4 @@ volumes:
   dp_yarn_logs: {name: dp_yarn_logs}
   dp_kafka: {name: dp_kafka}
   dp_clickhouse: {name: dp_clickhouse}
+  dp_m2: {name: dp_m2}

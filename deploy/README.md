@@ -210,4 +210,23 @@ bash deploy/scripts/dp-health.sh realtime
 bash deploy/scripts/dp-down.sh realtime
 ```
 
-Kafka 使用 KRaft 单节点配置，容器内客户端地址为 `kafka:9092`，服务器本机地址为 `127.0.0.1:19092`。Flink 使用 Java 8 官方镜像并复用 Hadoop 3.3.6 客户端，检查点目录为 `hdfs://namenode:8020/flink/checkpoints`。ClickHouse 使用 `dp` 数据库和 `dp` 账号，密码通过环境变量传入。`dp-up.sh realtime` 在服务健康后以该账号执行 `CREATE DATABASE IF NOT EXISTS dp`，用于补齐首次初始化已被既有持久化目录跳过的情况。Flink 的连接器目录保持官方发行包原样；本任务不部署连接器。
+Kafka 使用 KRaft 单节点配置，容器内客户端地址为 `kafka:9092`，服务器本机地址为 `127.0.0.1:19092`。Flink 使用 Java 8 官方镜像并复用 Hadoop 3.3.6 客户端，检查点目录为 `hdfs://namenode:8020/flink/checkpoints`。ClickHouse 使用 `dp` 数据库和 `dp` 账号，密码通过环境变量传入。`dp-up.sh realtime` 在服务健康后以该账号执行 `CREATE DATABASE IF NOT EXISTS dp`，用于补齐首次初始化已被既有持久化目录跳过的情况。Flink 的发行包及其 `lib` 目录保持原样；M0-03B 的连接器随提交的作业包提供。
+
+## 8. 构建 Flink 作业与实时冒烟测试
+
+以下命令在服务器 `/opt/dataplatform` 执行。前提是 `core` 与 `realtime` 分组健康，项目负责人已在 `deploy/.env` 配置 `MAVEN_IMAGE` 与 `CLICKHOUSE_PASSWORD`，Docker 可用。构建通过一次性 JDK 8 Maven 容器运行，依赖从 `deploy/conf/maven/settings.xml` 配置的阿里云 Maven 公共仓库下载，Maven 缓存保存在 `dp_m2` 命名卷；服务器不安装 JDK 或 Maven。
+
+```bash
+bash deploy/scripts/dp-build.sh dp-warehouse-realtime
+ls -l deploy/artifacts/
+docker compose -f deploy/docker-compose.yml exec gateway ls -l /opt/dp-artifacts/
+bash deploy/scripts/smoke-realtime.sh
+bash deploy/scripts/dp-health.sh core
+bash deploy/scripts/dp-health.sh realtime
+```
+
+`dp-build.sh` 接收一个 Maven 模块目录，执行 `mvn -B package` 并将生成的作业包放入 `deploy/artifacts/`。网关以只读方式将该目录挂载到 `/opt/dp-artifacts`。构建镜像可由 `MAVEN_IMAGE` 替换；网络受限时可在调用命令的环境变量中临时覆盖该变量。构建失败时检查 Maven 输出、镜像地址和依赖仓库连通性，不要把作业包提交到 Git。
+
+`smoke-realtime.sh` 只重建固定的 Kafka 主题 `dp_smoke_rt` 和 ClickHouse 表 `dp.smoke_rt`，提交并管理同名冒烟测试作业。脚本在删除主题后等待其从 Kafka 列表消失，再创建主题，以处理异步删除窗口；30 秒仍未消失时停止。脚本向 Kafka 写入 `1`、`2`、`3`，等待 ClickHouse 查询到完全相同的三行，再轮询本次作业的 Flink REST 检查点统计，确认有状态为 `COMPLETED` 的检查点且其 HDFS 路径存在后才取消作业。检查点在取消作业后可能被 Flink 删除。
+
+构建与冒烟测试失败时命令以非零状态退出。60 秒内没有合格检查点时，脚本输出 REST 检查点统计及完整 JobManager 日志，并保留作业现场以便排查；其他已提交作业仅在确认检查点和 HDFS 路径后清理。ClickHouse 密码只通过 `CLICKHOUSE_PASSWORD` 环境变量传给 Flink TaskManager，不应放入作业参数或日志。

@@ -27,6 +27,7 @@ Thumbs.db
 # 日志与本地数据 / Logs and local data
 *.log
 logs/
+deploy/artifacts/
 metastore_db/
 spark-warehouse/
 derby.log
