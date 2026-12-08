@@ -70,7 +70,7 @@ cleanup() {
     wait_completed_checkpoint || true
   fi
   if [[ -n "$job_id" && "$job_cancelled" == false && "$checkpoint_verified" == true ]]; then
-    "${gateway[@]} flink cancel "$job_id" || true
+    "${gateway[@]}" flink cancel "$job_id" || true
     job_cancelled=true
   fi
   exit "$status"
@@ -100,7 +100,16 @@ if topic_exists; then
 fi
 "${kafka[@]}" /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic dp_smoke_rt --partitions 1 --replication-factor 1
 
-"${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --multiquery --query "DROP TABLE IF EXISTS dp.smoke_rt SYNC; CREATE TABLE dp.smoke_rt (id Int32) ENGINE = MergeTree ORDER BY id"'
+"${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --multiquery' <<'SQL'
+DROP TABLE IF EXISTS dp.smoke_rt SYNC;
+CREATE TABLE dp.smoke_rt (id Int32) ENGINE = MergeTree ORDER BY id;
+SQL
+
+query_smoke_rows() {
+  "${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD"' <<'SQL'
+SELECT id FROM dp.smoke_rt ORDER BY id;
+SQL
+}
 
 jar=$(find deploy/artifacts -maxdepth 1 -type f -name 'dp-warehouse-realtime-*.jar' ! -name 'original-*.jar' -print -quit)
 if [[ -z "$jar" ]]; then
@@ -145,7 +154,7 @@ printf '1\n2\n3\n' | "${kafka[@]}" /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka:9092 --topic dp_smoke_rt
 rows=
 for ((attempt = 0; attempt < 60; attempt++)); do
-  rows=$("${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --query "SELECT id FROM dp.smoke_rt ORDER BY id"' 2>/dev/null) || rows=
+  rows=$(query_smoke_rows 2>/dev/null) || rows=
   if [[ "$rows" == $'1\n2\n3' ]]; then break; fi
   sleep 1
 done
