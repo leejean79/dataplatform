@@ -3,7 +3,7 @@
 # 调用命令：bash deploy/scripts/smoke-realtime.sh，无参数。
 # 前置条件：core 与 realtime 分组健康；deploy/artifacts 中存在 dp-warehouse-realtime 作业包；CLICKHOUSE_PASSWORD 已配置。
 # 期望产出：重建固定测试主题和表，写入并查询 1、2、3，记录本作业的 COMPLETED 检查点及 HDFS 路径后取消作业，退出 0。
-# 常见失败兜底：任何失败非零退出；已提交作业仅在确认本作业的检查点完成且 HDFS 路径存在后取消。60 秒无合格检查点时输出检查点统计与完整 JobManager 日志并停止，保留作业现场。
+# 常见失败兜底：任何失败非零退出并立即取消已提交作业；作业失败时输出 REST 异常根因。60 秒无合格检查点时先输出检查点统计与完整 JobManager 日志，再清理作业。
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -13,8 +13,6 @@ kafka=("${compose[@]}" exec -T kafka)
 clickhouse=("${compose[@]}" exec -T clickhouse)
 job_id=
 job_cancelled=false
-checkpoint_verified=false
-checkpoint_wait_expired=false
 
 rest() {
   "${gateway[@]}" curl -fsS "http://flink-jobmanager:8081$1"
@@ -23,13 +21,23 @@ rest() {
 get_running_smoke_jobs() {
   rest /jobs/overview | python3 -c 'import json,sys
 for job in json.load(sys.stdin).get("jobs", []):
-    if job.get("name") == "dp-smoke-realtime" and job.get("state") in ("CREATED", "RUNNING", "RESTARTING", "CANCELLING"):
+    if job.get("name") == "dp-smoke-realtime" and job.get("state") in ("CREATED", "SCHEDULED", "INITIALIZING", "RUNNING", "RESTARTING", "CANCELLING"):
         print(job["jid"])'
 }
 
 wait_completed_checkpoint() {
-  local elapsed stats result checkpoint_id checkpoint_path
+  local elapsed stats result checkpoint_id checkpoint_path state
   for ((elapsed = 0; elapsed < 60; elapsed += 2)); do
+    state=$(rest "/jobs/${job_id}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+    if [[ "$state" == FAILED ]]; then
+      echo "冒烟测试作业进入终态：$state" >&2
+      print_job_root_cause
+      return 1
+    fi
+    if [[ "$state" == CANCELED || "$state" == FINISHED ]]; then
+      echo "冒烟测试作业进入终态：$state" >&2
+      return 1
+    fi
     stats=$(rest "/jobs/${job_id}/checkpoints" 2>/dev/null) || stats=
     result=$(python3 -c 'import json,sys
 try:
@@ -46,7 +54,6 @@ except Exception:
         echo "已完成检查点编号: $checkpoint_id"
         echo "HDFS 路径: $checkpoint_path"
         echo "检查点路径存在: 是"
-        checkpoint_verified=true
         return 0
       fi
     fi
@@ -57,19 +64,37 @@ except Exception:
   echo 'Flink REST 检查点统计原始响应：'
   printf '%s\n' "$stats"
   echo 'JobManager 完整日志：'
-  "${compose[@]}" logs flink-jobmanager
-  checkpoint_wait_expired=true
+  "${compose[@]}" --profile core --profile realtime logs flink-jobmanager
   return 1
+}
+
+print_job_root_cause() {
+  local exceptions
+  echo 'Flink REST 异常接口的根因：' >&2
+  exceptions=$(rest "/jobs/${job_id}/exceptions" 2>&1) || {
+    printf '%s\n' "$exceptions" >&2
+    return 1
+  }
+  printf '%s\n' "$exceptions" | python3 -c 'import json,sys
+raw=sys.stdin.read()
+try:
+    data=json.loads(raw)
+    root=data.get("root-exception") or data.get("rootException")
+    if not root:
+        errors=data.get("all-exceptions", data.get("allExceptions", []))
+        root=errors[0].get("exception") if errors else None
+    print(root or json.dumps(data, ensure_ascii=False))
+except Exception:
+    print(raw)'
 }
 
 cleanup() {
   local status=$?
   trap - EXIT
-  if [[ -n "$job_id" && "$job_cancelled" == false && "$status" -ne 0 && "$checkpoint_verified" == false && "$checkpoint_wait_expired" == false ]]; then
-    echo '失败清理：等待本次作业的检查点完成并确认 HDFS 路径后再取消作业。'
-    wait_completed_checkpoint || true
-  fi
-  if [[ -n "$job_id" && "$job_cancelled" == false && "$checkpoint_verified" == true ]]; then
+  if [[ -n "$job_id" && "$job_cancelled" == false ]]; then
+    if [[ "$status" -ne 0 ]]; then
+      echo '失败清理：立即取消本次冒烟测试作业。' >&2
+    fi
     "${gateway[@]}" flink cancel "$job_id" || true
     job_cancelled=true
   fi
@@ -83,7 +108,7 @@ for previous_job in $(get_running_smoke_jobs); do
 done
 
 topic_exists() {
-  "${kafka[@]}" /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -Fxq dp_smoke_rt
+  "${kafka[@]}" /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -Fx dp_smoke_rt >/dev/null
 }
 
 if topic_exists; then
@@ -121,6 +146,10 @@ if ! "${gateway[@]}" flink run -d -c com.leejean.dp.realtime.smoke.RealtimeSmoke
   --bootstrap-server kafka:9092 --topic dp_smoke_rt \
   --jdbc-url jdbc:ch:http://clickhouse:8123/dp --table dp.smoke_rt >"$submission_log" 2>&1; then
   cat "$submission_log"
+  job_id=$(grep -Eo 'JobID[[:space:]]+[0-9a-fA-F]+' "$submission_log" | tail -1 | awk '{print $2}')
+  if [[ -z "$job_id" ]]; then
+    job_id=$(get_running_smoke_jobs | tail -1)
+  fi
   exit 1
 fi
 cat "$submission_log"
@@ -138,7 +167,12 @@ running=false
 for ((attempt = 0; attempt < 30; attempt++)); do
   state=$(rest "/jobs/${job_id}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
   if [[ "$state" == RUNNING ]]; then running=true; break; fi
-  if [[ "$state" == FAILED || "$state" == CANCELED || "$state" == FINISHED ]]; then
+  if [[ "$state" == FAILED ]]; then
+    echo "冒烟测试作业进入终态：$state" >&2
+    print_job_root_cause
+    exit 1
+  fi
+  if [[ "$state" == CANCELED || "$state" == FINISHED ]]; then
     echo "冒烟测试作业进入终态：$state" >&2
     exit 1
   fi
@@ -154,6 +188,16 @@ printf '1\n2\n3\n' | "${kafka[@]}" /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka:9092 --topic dp_smoke_rt
 rows=
 for ((attempt = 0; attempt < 60; attempt++)); do
+  state=$(rest "/jobs/${job_id}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+  if [[ "$state" == FAILED ]]; then
+    echo "冒烟测试作业进入终态：$state" >&2
+    print_job_root_cause
+    exit 1
+  fi
+  if [[ "$state" == CANCELED || "$state" == FINISHED ]]; then
+    echo "冒烟测试作业进入终态：$state" >&2
+    exit 1
+  fi
   rows=$(query_smoke_rows 2>/dev/null) || rows=
   if [[ "$rows" == $'1\n2\n3' ]]; then break; fi
   sleep 1
@@ -161,6 +205,10 @@ done
 if [[ "$rows" != $'1\n2\n3' ]]; then
   echo '60 秒内未查询到恰好为 1、2、3 的三行。' >&2
   printf '%s\n' "$rows"
+  echo 'Flink REST 检查点统计原始响应：' >&2
+  rest "/jobs/${job_id}/checkpoints" >&2 || true
+  echo 'JobManager 完整日志：' >&2
+  "${compose[@]}" --profile core --profile realtime logs flink-jobmanager >&2 || true
   exit 1
 fi
 echo 'ClickHouse 查询结果：'

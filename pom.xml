@@ -37,7 +37,7 @@
         <flink.version>1.20.3</flink.version>
         <flink.connector.kafka.version>3.3.0-1.20</flink.connector.kafka.version>
         <flink.connector.jdbc.version>3.3.0-1.20</flink.connector.jdbc.version>
-        <clickhouse.jdbc.version>0.9.8</clickhouse.jdbc.version>
+        <clickhouse.jdbc.version>0.9.4</clickhouse.jdbc.version>
         <spring-boot.version>2.7.18</spring-boot.version>
         <junit.version>5.10.2</junit.version>
     </properties>

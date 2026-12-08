@@ -18,7 +18,10 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Minimal Kafka to ClickHouse streaming job used by the realtime smoke test. */
+/**
+ * 用于实时冒烟测试的 Kafka 到 ClickHouse 流作业。
+ * Minimal Kafka to ClickHouse streaming job used by the realtime smoke test.
+ */
 public final class RealtimeSmokeJob {
     private static final Logger LOG = LoggerFactory.getLogger(RealtimeSmokeJob.class);
 
@@ -27,6 +30,8 @@ public final class RealtimeSmokeJob {
 
     public static void main(String[] args) throws Exception {
         Map<String, String> options = parseOptions(args);
+        // 密码由网关中的 Flink 客户端进程读取，并随作业图提交给集群。
+        // The gateway's Flink client reads the password and submits it with the job graph.
         String password = System.getenv("CLICKHOUSE_PASSWORD");
         if (password == null || password.isEmpty()) {
             throw new IllegalStateException("CLICKHOUSE_PASSWORD must be set in the gateway environment.");
@@ -49,8 +54,8 @@ public final class RealtimeSmokeJob {
                 .fromSource(source, WatermarkStrategy.noWatermarks(), "Kafka smoke source")
                 .flatMap(new MessageParser());
 
-        // ClickHouse 密码只从任务管理器环境变量读取，不进入作业参数或日志。
-        // Read the ClickHouse password only from the TaskManager environment; never put it in arguments or logs.
+        // JDBC Sink 配置随作业图发送到集群，因此该测试密码会随提交传递。
+        // The JDBC sink configuration is serialized into the submitted job graph.
         values.addSink(JdbcSink.sink(
                 "INSERT INTO " + required(options, "table") + " (id) VALUES (?)",
                 (statement, value) -> statement.setInt(1, value),

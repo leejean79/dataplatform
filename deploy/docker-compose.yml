@@ -314,7 +314,7 @@ services:
       start_period: 60s
 
   maven-build:
-    image: ${MAVEN_IMAGE:-maven:3.9.9-eclipse-temurin-8}
+    image: ${MAVEN_IMAGE:?请配置 Maven 镜像}
     profiles: [build]
     working_dir: /workspace
     volumes:
