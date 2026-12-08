@@ -29,7 +29,7 @@ public final class RealtimeSmokeJob {
         Map<String, String> options = parseOptions(args);
         String password = System.getenv("CLICKHOUSE_PASSWORD");
         if (password == null || password.isEmpty()) {
-            throw new IllegalStateException("CLICKHOUSE_PASSWORD must be set in the Flink TaskManager environment.");
+            throw new IllegalStateException("CLICKHOUSE_PASSWORD must be set in the gateway environment.");
         }
 
         StreamExecutionEnvironment environment = StreamExecutionEnvironment.getExecutionEnvironment();
