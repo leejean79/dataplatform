@@ -18,6 +18,13 @@ rest() {
   "${gateway[@]}" curl -fsS "http://flink-jobmanager:8081$1"
 }
 
+rest_until() {
+  local deadline=$1
+  local remaining=$((deadline - SECONDS))
+  ((remaining > 0)) || return 124
+  timeout "${remaining}s" "${gateway[@]}" curl -fsS "http://flink-jobmanager:8081$2"
+}
+
 get_running_smoke_jobs() {
   rest /jobs/overview | python3 -c 'import json,sys
 for job in json.load(sys.stdin).get("jobs", []):
@@ -25,10 +32,26 @@ for job in json.load(sys.stdin).get("jobs", []):
         print(job["jid"])'
 }
 
+find_running_smoke_job_id() {
+  local jobs
+  jobs=$(get_running_smoke_jobs) || return $?
+  printf '%s\n' "$jobs" | tail -n 1
+}
+
+job_id_from_submission_log() {
+  sed -nE 's/.*JobID[[:space:]]+([[:xdigit:]]+).*/\1/p' "$1" | tail -n 1
+}
+
 wait_completed_checkpoint() {
-  local elapsed stats result checkpoint_id checkpoint_path state
-  for ((elapsed = 0; elapsed < 60; elapsed += 2)); do
-    state=$(rest "/jobs/${job_id}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+  local deadline=$((SECONDS + 60)) stats= result checkpoint_id checkpoint_path state state_json remaining probe_status
+  while ((SECONDS < deadline)); do
+    if state_json=$(rest_until "$deadline" "/jobs/${job_id}"); then
+      state=$(printf '%s' "$state_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+    else
+      probe_status=$?
+      if ((SECONDS >= deadline || probe_status == 124)); then break; fi
+      return "$probe_status"
+    fi
     if [[ "$state" == FAILED ]]; then
       echo "冒烟测试作业进入终态：$state" >&2
       print_job_root_cause
@@ -38,7 +61,14 @@ wait_completed_checkpoint() {
       echo "冒烟测试作业进入终态：$state" >&2
       return 1
     fi
-    stats=$(rest "/jobs/${job_id}/checkpoints" 2>/dev/null) || stats=
+    if ((SECONDS >= deadline)); then break; fi
+    if stats=$(rest_until "$deadline" "/jobs/${job_id}/checkpoints" 2>/dev/null); then
+      :
+    else
+      probe_status=$?
+      if ((SECONDS >= deadline || probe_status == 124)); then break; fi
+      return "$probe_status"
+    fi
     result=$(python3 -c 'import json,sys
 try:
     data=json.load(sys.stdin)
@@ -49,14 +79,18 @@ except Exception:
     pass' <<<"$stats")
     if [[ -n "$result" ]]; then
       IFS=$'\t' read -r checkpoint_id checkpoint_path <<<"$result"
-      if "${gateway[@]}" hdfs dfs -test -e "$checkpoint_path"; then
-        echo "作业编号: $job_id"
-        echo "已完成检查点编号: $checkpoint_id"
-        echo "HDFS 路径: $checkpoint_path"
-        echo "检查点路径存在: 是"
-        return 0
+      remaining=$((deadline - SECONDS))
+      if ((remaining > 0)) && timeout "${remaining}s" "${gateway[@]}" hdfs dfs -test -e "$checkpoint_path"; then
+        if ((SECONDS < deadline)); then
+          echo "作业编号: $job_id"
+          echo "已完成检查点编号: $checkpoint_id"
+          echo "HDFS 路径: $checkpoint_path"
+          echo "检查点路径存在: 是"
+          return 0
+        fi
       fi
     fi
+    if ((SECONDS >= deadline)); then break; fi
     sleep 2
   done
   echo "作业编号: $job_id"
@@ -102,10 +136,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for previous_job in $(get_running_smoke_jobs); do
+if ! previous_jobs=$(get_running_smoke_jobs); then
+  echo '无法查询当前运行的实时冒烟测试作业，停止重建测试对象。' >&2
+  exit 1
+fi
+while IFS= read -r previous_job; do
+  [[ -n "$previous_job" ]] || continue
   echo "取消上一次仍在运行的冒烟测试作业：$previous_job"
   "${gateway[@]}" flink cancel "$previous_job"
-done
+done <<<"$previous_jobs"
 
 topic_exists() {
   "${kafka[@]}" /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -Fx dp_smoke_rt >/dev/null
@@ -130,8 +169,11 @@ DROP TABLE IF EXISTS dp.smoke_rt SYNC;
 CREATE TABLE dp.smoke_rt (id Int32) ENGINE = MergeTree ORDER BY id;
 SQL
 
-query_smoke_rows() {
-  "${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD"' <<'SQL'
+query_smoke_rows_until() {
+  local deadline=$1
+  local remaining=$((deadline - SECONDS))
+  ((remaining > 0)) || return 124
+  timeout "${remaining}s" "${clickhouse[@]}" bash -ec 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD"' <<'SQL'
 SELECT id FROM dp.smoke_rt ORDER BY id;
 SQL
 }
@@ -142,24 +184,26 @@ if [[ -z "$jar" ]]; then
   exit 1
 fi
 submission_log=$(mktemp)
-if ! "${gateway[@]}" flink run -d -c com.leejean.dp.realtime.smoke.RealtimeSmokeJob "/opt/dp-artifacts/$(basename "$jar")" \
+submission_status=0
+"${gateway[@]}" flink run -d -c com.leejean.dp.realtime.smoke.RealtimeSmokeJob "/opt/dp-artifacts/$(basename "$jar")" \
   --bootstrap-server kafka:9092 --topic dp_smoke_rt \
-  --jdbc-url jdbc:ch:http://clickhouse:8123/dp --table dp.smoke_rt >"$submission_log" 2>&1; then
-  cat "$submission_log"
-  job_id=$(grep -Eo 'JobID[[:space:]]+[0-9a-fA-F]+' "$submission_log" | tail -1 | awk '{print $2}')
-  if [[ -z "$job_id" ]]; then
-    job_id=$(get_running_smoke_jobs | tail -1)
-  fi
-  exit 1
-fi
+  --jdbc-url jdbc:ch:http://clickhouse:8123/dp --table dp.smoke_rt >"$submission_log" 2>&1 || submission_status=$?
 cat "$submission_log"
-job_id=$(grep -Eo 'JobID[[:space:]]+[0-9a-fA-F]+' "$submission_log" | tail -1 | awk '{print $2}')
+job_id=$(job_id_from_submission_log "$submission_log")
 if [[ -z "$job_id" ]]; then
-  job_id=$(get_running_smoke_jobs | tail -1)
+  if ! job_id=$(find_running_smoke_job_id); then
+    echo '提交回执没有作业编号，且无法通过 Flink REST 接口找回作业编号。' >&2
+    if ((submission_status != 0)); then exit "$submission_status"; fi
+    exit 1
+  fi
 fi
 if [[ -z "$job_id" ]]; then
   echo '无法从 Flink 提交结果或 REST 接口取得作业编号。' >&2
   exit 1
+fi
+if ((submission_status != 0)); then
+  echo "Flink 作业提交命令失败，退出码=$submission_status。" >&2
+  exit "$submission_status"
 fi
 echo "作业编号: $job_id"
 
@@ -187,8 +231,16 @@ write_started=$SECONDS
 printf '1\n2\n3\n' | "${kafka[@]}" /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka:9092 --topic dp_smoke_rt
 rows=
-for ((attempt = 0; attempt < 60; attempt++)); do
-  state=$(rest "/jobs/${job_id}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+data_deadline=$((SECONDS + 60))
+data_found=false
+while ((SECONDS < data_deadline)); do
+  if state_json=$(rest_until "$data_deadline" "/jobs/${job_id}"); then
+    state=$(printf '%s' "$state_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))')
+  else
+    probe_status=$?
+    if ((SECONDS >= data_deadline || probe_status == 124)); then break; fi
+    exit "$probe_status"
+  fi
   if [[ "$state" == FAILED ]]; then
     echo "冒烟测试作业进入终态：$state" >&2
     print_job_root_cause
@@ -198,11 +250,23 @@ for ((attempt = 0; attempt < 60; attempt++)); do
     echo "冒烟测试作业进入终态：$state" >&2
     exit 1
   fi
-  rows=$(query_smoke_rows 2>/dev/null) || rows=
-  if [[ "$rows" == $'1\n2\n3' ]]; then break; fi
+  if ((SECONDS >= data_deadline)); then break; fi
+  if rows=$(query_smoke_rows_until "$data_deadline" 2>/dev/null); then
+    if [[ "$rows" == $'1\n2\n3' ]]; then
+      if ((SECONDS < data_deadline)); then
+        data_found=true
+        break
+      fi
+    fi
+  else
+    probe_status=$?
+    if ((SECONDS >= data_deadline || probe_status == 124)); then break; fi
+    rows=
+  fi
+  if ((SECONDS >= data_deadline)); then break; fi
   sleep 1
 done
-if [[ "$rows" != $'1\n2\n3' ]]; then
+if [[ "$data_found" != true ]]; then
   echo '60 秒内未查询到恰好为 1、2、3 的三行。' >&2
   printf '%s\n' "$rows"
   echo 'Flink REST 检查点统计原始响应：' >&2
