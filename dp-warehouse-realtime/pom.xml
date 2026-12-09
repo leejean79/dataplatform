@@ -27,5 +27,58 @@
             <groupId>org.apache.flink</groupId>
             <artifactId>flink-clients</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-connector-base</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-connector-kafka</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-connector-jdbc</artifactId>
+            <exclusions>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-cratedb</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-db2</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-mysql</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-oceanbase</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-oracle</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-postgres</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-sqlserver</artifactId></exclusion>
+                <exclusion><groupId>org.apache.flink</groupId><artifactId>flink-connector-jdbc-trino</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.clickhouse</groupId>
+            <artifactId>clickhouse-jdbc</artifactId>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>com.leejean.dp.realtime.smoke.RealtimeSmokeJob</mainClass>
+                                </transformer>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

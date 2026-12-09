@@ -179,6 +179,9 @@ services:
   gateway:
     <<: *hive
     image: ${GATEWAY_IMAGE:?请配置网关镜像}
+    environment:
+      <<: *hive-env
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 密码}
     build:
       context: ./images/gateway
       args:
@@ -196,6 +199,7 @@ services:
       - ./conf/hive:/etc/dp-hive:ro
       - ./conf/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - ./conf/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml:ro
+      - ./artifacts:/opt/dp-artifacts:ro
     command: [gateway]
     mem_limit: 1g
     depends_on:
@@ -309,6 +313,15 @@ services:
       retries: 15
       start_period: 60s
 
+  maven-build:
+    image: ${MAVEN_IMAGE:?请配置 Maven 镜像}
+    profiles: [build]
+    working_dir: /workspace
+    volumes:
+      - ..:/workspace
+      - dp_m2:/root/.m2
+    entrypoint: [mvn]
+
 networks:
   dp-net:
     name: dp-net
@@ -321,3 +334,4 @@ volumes:
   dp_yarn_logs: {name: dp_yarn_logs}
   dp_kafka: {name: dp_kafka}
   dp_clickhouse: {name: dp_clickhouse}
+  dp_m2: {name: dp_m2}
