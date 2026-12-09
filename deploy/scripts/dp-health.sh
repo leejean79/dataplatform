@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # 执行环境：阿里云服务器，工作目录 /opt/dataplatform。Environment: ECS repository root.
-# 调用命令：bash deploy/scripts/dp-health.sh <core|realtime>；恰好一个必需分组参数。
-# 前置条件：Docker Compose 可用，deploy/.env 已配置，目标分组已启动。
+# 调用命令：bash deploy/scripts/dp-health.sh <core|realtime|scheduler>；恰好一个必需分组参数。
+# 前置条件：Docker Compose 可用，deploy/.env 已配置，目标分组已启动；scheduler 依赖健康的 core。
 # 期望产出：逐项输出服务状态，全部健康时退出 0。Expected: print service health.
 # 常见失败兜底：参数错误退出 2，任何服务缺失或不健康退出 1；检查对应容器的健康日志。
 set -euo pipefail
-if (( $# != 1 )) || [[ "$1" != core && "$1" != realtime ]]; then echo '用法：dp-health.sh <core|realtime>' >&2; exit 2; fi
+if (( $# != 1 )) || [[ "$1" != core && "$1" != realtime && "$1" != scheduler ]]; then echo '用法：dp-health.sh <core|realtime|scheduler>' >&2; exit 2; fi
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 if [[ ! -f deploy/.env ]]; then echo '缺少 deploy/.env。' >&2; exit 1; fi
 group=$1
 compose=(docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile "$group")
-if [[ "$group" == realtime ]]; then compose+=(--profile core); fi
+if [[ "$group" == realtime || "$group" == scheduler ]]; then compose+=(--profile core); fi
 failed=0
 # 宿主机与容器都限制执行时间。Bound the CLI call and the probe inside the container.
 check() {
@@ -36,6 +36,13 @@ if [[ "$group" == realtime ]]; then
   '; then printf '[通过] flink-jobmanager：已注册任务管理器与任务槽检查通过\n'; else printf '[失败] flink-jobmanager：任务管理器与任务槽检查失败\n' >&2; failed=1; fi
   check clickhouse '账号 dp 可查询且数据库 dp 存在' bash -o pipefail -c 'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --query "SELECT name FROM system.databases" | grep -x dp'
   check gateway 'Flink 客户端可以连接作业管理器' flink list
+  exit "$failed"
+fi
+if [[ "$group" == scheduler ]]; then
+  check gateway 'DolphinScheduler 管理页面接口可以访问' bash -ec 'curl -fsS http://dolphinscheduler:12345/dolphinscheduler/ui >/dev/null'
+  check dolphinscheduler '调度节点可以列出 HDFS 根目录' hdfs dfs -ls /
+  check mysql 'DolphinScheduler 元数据表已存放于 MySQL' bash -ec \
+    'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()" | grep -Eq "^[1-9][0-9]*$"'
   exit "$failed"
 fi
 check mysql '初始化已完成且七个数据库均可见' bash -o pipefail -c \

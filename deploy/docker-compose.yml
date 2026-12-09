@@ -209,6 +209,49 @@ services:
       timeout: 60s
       test: ["CMD-SHELL", "bash -c 'true >/dev/tcp/hiveserver2/10000'"]
 
+  dolphinscheduler:
+    image: ${DOLPHINSCHEDULER_IMAGE:?请配置 DolphinScheduler 镜像}
+    build:
+      context: ./images/dolphinscheduler
+      args:
+        DOLPHINSCHEDULER_BASE_IMAGE: ${DOLPHINSCHEDULER_BASE_IMAGE:?请配置 DolphinScheduler 基础镜像}
+        HADOOP_IMAGE: ${HADOOP_IMAGE:?请配置 Hadoop 镜像}
+        GATEWAY_IMAGE: ${GATEWAY_IMAGE:?请配置网关镜像}
+    profiles: [scheduler]
+    mem_limit: 2g
+    environment:
+      TZ: Asia/Shanghai
+      DATABASE: mysql
+      SPRING_PROFILES_ACTIVE: mysql
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/dolphinscheduler?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai
+      SPRING_DATASOURCE_USERNAME: dolphinscheduler
+      SPRING_DATASOURCE_PASSWORD: ${SCHEDULER_DB_PASSWORD:?请配置调度数据库密码}
+      SPRING_JACKSON_TIME_ZONE: Asia/Shanghai
+      JAVA_OPTS: -Xms1g -Xmx1g
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+      HADOOP_USER_NAME: dp
+      SPARK_HOME: /opt/spark
+    ports: ['127.0.0.1:12345:12345']
+    networks: [dp-net]
+    volumes:
+      - ./conf/hadoop/capacity-scheduler.xml:/opt/hadoop/etc/hadoop/capacity-scheduler.xml:ro
+      - ./conf/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./conf/hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./conf/hadoop/mapred-site.xml:/opt/hadoop/etc/hadoop/mapred-site.xml:ro
+      - ./conf/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+      - ./conf/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      namenode: {condition: service_healthy}
+      nodemanager: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, bash, -ec, 'true >/dev/tcp/localhost/12345']
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
   kafka:
     image: ${KAFKA_IMAGE:?请配置 Kafka 镜像}
     profiles: [realtime]

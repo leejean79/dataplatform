@@ -230,3 +230,21 @@ bash deploy/scripts/dp-health.sh realtime
 `smoke-realtime.sh` 只重建固定的 Kafka 主题 `dp_smoke_rt` 和 ClickHouse 表 `dp.smoke_rt`，提交并管理同名冒烟测试作业。脚本在删除主题后等待其从 Kafka 列表消失，再创建主题，以处理异步删除窗口；30 秒仍未消失时停止。脚本向 Kafka 写入 `1`、`2`、`3`，等待 ClickHouse 查询到完全相同的三行，再轮询本次作业的 Flink REST 检查点统计，确认有状态为 `COMPLETED` 的检查点且其 HDFS 路径存在后才取消作业。检查点在取消作业后可能被 Flink 删除。
 
 构建与冒烟测试失败时命令以非零状态退出。60 秒内没有合格检查点时，脚本先输出 REST 检查点统计及完整 JobManager 日志，再取消本次已提交作业。等待 ClickHouse 数据或检查点期间若作业进入失败状态，脚本会立即输出 Flink REST 异常接口中的根因并清理本次作业。ClickHouse 密码由 gateway 容器中的 Flink 客户端进程从 `CLICKHOUSE_PASSWORD` 环境变量读取，并随作业图提交到集群；该方式只用于本测试。
+
+## 9. 调度组环境
+
+调度组使用 DolphinScheduler 3.4.2 官方单机镜像构建 `dp-dolphinscheduler`，镜像中的 Hadoop 3.3.6 与 Spark 3.5.7 客户端分别从 `dp-hadoop-base` 与 `dp-gateway` 复制。Hadoop 与 Spark 配置文件以只读方式挂载，调度进程以 `dp` 用户身份提交 Hadoop 命令。调度元数据保存在 core 组已有的 MySQL `dolphinscheduler` 数据库中，账号密码由 `SCHEDULER_DB_PASSWORD` 提供；本组不会创建数据库或账号。
+
+首次执行 `bash deploy/scripts/dp-up.sh scheduler` 时，脚本先检查 core 组健康，再查询 MySQL 中 DolphinScheduler 元数据表数量。表数量为 0 时，脚本使用一次性容器运行官方 `tools/bin/upgrade-schema.sh`；表数量大于 0 时跳过初始化，然后启动单机服务。该检查使服务重启时不会重复初始化。`dp-down.sh scheduler` 只停止调度容器，不删除容器或数据卷。
+
+调度组的容器内存上限为 2 GiB，DolphinScheduler 堆内存为 1 GiB。健康检查只探测容器内 TCP 端口，不启动额外 JVM；深度检查还会访问管理页面接口、从调度容器列出 HDFS 根目录，并确认元数据表存放在 MySQL 中。
+
+管理页面端口只绑定服务器回环地址。先在本地运行 `ssh -N -L 12345:127.0.0.1:12345 dp-ecs` 建立隧道，再访问 `http://127.0.0.1:12345/dolphinscheduler/ui`。首次登录使用官方默认账号 `admin` 与默认密码 `dolphinscheduler123`；项目负责人应在页面右上角管理员菜单的“用户信息”中修改默认管理员密码。开发者不修改该密码，也不将其复制到环境变量或其他文件。
+
+在服务器 `/opt/dataplatform` 执行以下启动、检查和停止命令。前提是 core 组已健康，且 `deploy/.env` 已配置调度镜像变量与 `SCHEDULER_DB_PASSWORD`。启动过程会等待 DolphinScheduler 服务就绪并执行深度检查；失败时查看 `docker compose ... logs dolphinscheduler` 与 `dp-health.sh scheduler` 输出，不要重建或删除 MySQL 数据卷。
+
+```bash
+bash deploy/scripts/dp-up.sh scheduler
+bash deploy/scripts/dp-health.sh scheduler
+bash deploy/scripts/dp-down.sh scheduler
+```
