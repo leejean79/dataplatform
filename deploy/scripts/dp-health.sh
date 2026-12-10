@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # 执行环境：阿里云服务器，工作目录 /opt/dataplatform。Environment: ECS repository root.
-# 调用命令：bash deploy/scripts/dp-health.sh <core|realtime|scheduler>；恰好一个必需分组参数。
-# 前置条件：Docker Compose 可用，deploy/.env 已配置，目标分组已启动；scheduler 依赖健康的 core。
+# 调用命令：bash deploy/scripts/dp-health.sh <core|realtime|scheduler|governance>；恰好一个必需分组参数。
+# 前置条件：Docker Compose 可用，deploy/.env 已配置，目标分组已启动；realtime 与 scheduler 依赖 core，governance 依赖 core 与 realtime。
 # 期望产出：逐项输出服务状态，全部健康时退出 0。Expected: print service health.
 # 常见失败兜底：参数错误退出 2，任何服务缺失或不健康退出 1；检查对应容器的健康日志。
 set -euo pipefail
-if (( $# != 1 )) || [[ "$1" != core && "$1" != realtime && "$1" != scheduler ]]; then echo '用法：dp-health.sh <core|realtime|scheduler>' >&2; exit 2; fi
+if (( $# != 1 )) || [[ "$1" != core && "$1" != realtime && "$1" != scheduler && "$1" != governance ]]; then echo '用法：dp-health.sh <core|realtime|scheduler|governance>' >&2; exit 2; fi
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 if [[ ! -f deploy/.env ]]; then echo '缺少 deploy/.env。' >&2; exit 1; fi
 group=$1
 compose=(docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile "$group")
-if [[ "$group" == realtime || "$group" == scheduler ]]; then compose+=(--profile core); fi
+if [[ "$group" == realtime || "$group" == scheduler || "$group" == governance ]]; then compose+=(--profile core); fi
+if [[ "$group" == governance ]]; then compose+=(--profile realtime); fi
 failed=0
 # 宿主机与容器都限制执行时间。Bound the CLI call and the probe inside the container.
 check() {
@@ -43,6 +44,21 @@ if [[ "$group" == scheduler ]]; then
   check dolphinscheduler '调度节点可以列出 HDFS 根目录' hdfs dfs -ls /
   check mysql 'DolphinScheduler 元数据表已存放于 MySQL' bash -ec \
     'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()" | grep -Eq "^[1-9][0-9]*$"'
+  exit "$failed"
+fi
+if [[ "$group" == governance ]]; then
+  check opensearch 'OpenSearch 集群状态为 green 或 yellow' bash -o pipefail -c \
+    'curl -fsS "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=0s" | grep -Eq "\"status\"[[:space:]]*:[[:space:]]*\"(green|yellow)\""'
+  check datahub-gms '元数据服务健康接口可以访问' bash -ec \
+    'curl -fsS http://localhost:8080/health >/dev/null'
+  check datahub-frontend 'DataHub 前端可以访问' bash -ec \
+    'curl -fsS -o /dev/null http://localhost:9002/'
+  check datahub-actions '动作服务主进程仍在运行' sh -ec \
+    'test -s /proc/1/cmdline'
+  check kafka 'Kafka 中存在 DataHub 元数据主题' bash -o pipefail -c \
+    '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -Fx MetadataChangeLog_Versioned_v1'
+  check mysql 'MySQL 中存在 DataHub 元数据表' bash -o pipefail -c \
+    'MYSQL_PWD="$DATAHUB_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u datahub datahub -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '\''datahub'\''" | grep -Eq "^[1-9][0-9]*$"'
   exit "$failed"
 fi
 check mysql '初始化已完成且七个数据库均可见' bash -o pipefail -c \

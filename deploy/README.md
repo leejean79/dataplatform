@@ -248,3 +248,41 @@ bash deploy/scripts/dp-up.sh scheduler
 bash deploy/scripts/dp-health.sh scheduler
 bash deploy/scripts/dp-down.sh scheduler
 ```
+
+## 10. 治理组环境
+
+治理组使用 DataHub `v1.7.0` 的元数据服务、前端、动作服务和一次性的 `SystemUpdate` 初始化服务，并使用 OpenSearch `2.19.3`。DataHub 连接 core 组的 MySQL `datahub` 数据库与 realtime 组的 Kafka；它使用元数据服务内置的模式注册接口，不单独部署注册中心。`dp-up.sh governance` 会先检查 core 与 realtime 健康，等待 OpenSearch 就绪，执行一次 `datahub-upgrade` 并检查退出状态，成功后才启动其余三个常驻服务。
+
+负责人首次部署前，应将 `.env.example` 中新增的 DataHub 镜像变量、`DATAHUB_VERSION`、`UI_INGESTION_DEFAULT_CLI_VERSION`、四个 DataHub 密钥变量以及现有的 `DATAHUB_DB_PASSWORD` 写入服务器 `deploy/.env`。密钥由 `openssl rand -hex 32` 生成；不得使用 `.env.example` 中的示例值。DataHub 账号只使用 `datahub`，不得改用 MySQL root 账号。
+
+管理员凭据文件由负责人在服务器 `/opt/dataplatform` 创建。DataHub v1.7.0 文档指定前端凭据文件挂载到容器内 `/etc/datahub/plugins/frontend/auth/user.props`。按以下步骤复制模板、填入一行 `datahub:<负责人设置的密码>` 并收紧权限；该文件已被 Git 忽略，不应提交。
+
+```bash
+mkdir -p deploy/conf/datahub
+cp deploy/conf/datahub/user.props.example deploy/conf/datahub/user.props
+chmod 600 deploy/conf/datahub/user.props
+```
+
+通过 SSH 隧道访问页面。先在本地终端执行以下命令并保持隧道运行，再在服务器终端访问 `http://127.0.0.1:9002/login`。用户名为 `datahub`，密码由负责人写入 `user.props`。
+
+```bash
+ssh -N -L 9002:127.0.0.1:9002 dp-ecs
+```
+
+修改密码时在服务器编辑 `user.props`，然后重新创建前端容器：
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile governance --profile core --profile realtime up -d --force-recreate --wait datahub-frontend
+```
+
+DataHub v1.7.0 的前端登录接口为 `POST /authenticate`。元数据服务的 Rest.li 写入接口为 `POST /aspects?action=ingestProposal`，实体读取接口为 `GET /entitiesV2/<编码后的实体 URN>`，搜索接口为 `POST /entities?action=search`；容器网络内的服务地址分别使用 `http://datahub-frontend:9002` 和 `http://datahub-gms:8080`。本任务的验收通过元数据服务写入，再用搜索接口读取测试实体。
+
+所有 DataHub 服务使用 `governance` profile，Web 端口只绑定到 `127.0.0.1:9002` 与 `127.0.0.1:8080`。OpenSearch 的 9200 端口以及元数据服务的 4319 端口不发布到宿主机。OpenSearch、GMS、前端和动作服务的轻量健康探测间隔为 20 秒；初始化服务是短时运行的作业，不配置长期健康检查。
+
+在服务器 `/opt/dataplatform` 执行以下命令。前提是 core、realtime 与 scheduler 均已启动并健康，`.env` 中的治理组镜像和密钥已配置，且 `deploy/conf/datahub/user.props` 已由负责人创建。启动命令会在升级任务失败时保留其完整输出并以非零状态退出；这时不得使用 root 账号重试或自行修改数据库权限。数据库表排序规则不为 `utf8mb4_bin`、Kafka 内置模式注册验证失败、镜像不能拉取或容器被 OOM 终止时，应保留日志并停止。
+
+```bash
+bash deploy/scripts/dp-up.sh governance
+bash deploy/scripts/dp-health.sh governance
+bash deploy/scripts/dp-down.sh governance
+```
