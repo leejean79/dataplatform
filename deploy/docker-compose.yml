@@ -218,7 +218,7 @@ services:
         HADOOP_IMAGE: ${HADOOP_IMAGE:?请配置 Hadoop 镜像}
         GATEWAY_IMAGE: ${GATEWAY_IMAGE:?请配置网关镜像}
     profiles: [scheduler]
-    mem_limit: 2g
+    mem_limit: 3g
     environment:
       TZ: Asia/Shanghai
       DATABASE: mysql
@@ -228,6 +228,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${SCHEDULER_DB_PASSWORD:?请配置调度数据库密码}
       SPRING_JACKSON_TIME_ZONE: Asia/Shanghai
       JAVA_OPTS: -Xms1g -Xmx1g
+      MASTER_SERVER_LOAD_PROTECTION_ENABLED: 'false'
+      WORKER_SERVER_LOAD_PROTECTION_ENABLED: 'false'
       HADOOP_HOME: /opt/hadoop
       HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
       HADOOP_USER_NAME: dp

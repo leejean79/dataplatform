@@ -38,8 +38,11 @@ for group in "${groups[@]}"; do
       'clickhouse-client --user dp --password "$CLICKHOUSE_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS dp"'
   elif [[ "$group" == scheduler ]]; then
     scheduler_compose=(docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile core --profile scheduler)
-    scheduler_tables=$("${scheduler_compose[@]}" exec -T mysql bash -ec \
-      'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"')
+    if ! scheduler_tables=$("${scheduler_compose[@]}" exec -T mysql bash -ec \
+      'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"'); then
+      echo '无法查询 DolphinScheduler 元数据表数量；未启动调度服务。' >&2
+      exit 1
+    fi
     if [[ ! "$scheduler_tables" =~ ^[0-9]+$ ]]; then
       echo '无法查询 DolphinScheduler 元数据表数量。' >&2
       exit 1
@@ -47,8 +50,29 @@ for group in "${groups[@]}"; do
     # 只对空库执行 schema 工具，已有元数据时跳过。Initialize only an empty schema.
     if ((scheduler_tables == 0)); then
       echo 'DolphinScheduler 元数据表尚未初始化，开始初始化。'
-      "${scheduler_compose[@]}" run --rm --no-deps --entrypoint /bin/bash dolphinscheduler -lc 'bash tools/bin/upgrade-schema.sh'
+      if ! "${scheduler_compose[@]}" run --rm --no-deps --entrypoint /bin/bash dolphinscheduler -lc 'bash tools/bin/upgrade-schema.sh'; then
+        echo 'DolphinScheduler 元数据初始化失败；保留现有表，未启动调度服务。' >&2
+        exit 1
+      fi
     else
+      if ! scheduler_version_table_count=$("${scheduler_compose[@]}" exec -T mysql bash -ec \
+        'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '\''t_ds_version'\''"'); then
+        echo '无法检查 DolphinScheduler 版本表 t_ds_version；未启动调度服务。' >&2
+        exit 1
+      fi
+      if [[ ! "$scheduler_version_table_count" =~ ^[0-9]+$ ]] || ((scheduler_version_table_count == 0)); then
+        echo 'DolphinScheduler 元数据表已存在，但版本表 t_ds_version 不存在；未启动调度服务。' >&2
+        exit 1
+      fi
+      if ! scheduler_version_record_count=$("${scheduler_compose[@]}" exec -T mysql bash -ec \
+        'MYSQL_PWD="$SCHEDULER_DB_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u dolphinscheduler dolphinscheduler -N -B -e "SELECT COUNT(*) FROM t_ds_version"'); then
+        echo '无法查询 DolphinScheduler 版本表 t_ds_version；未启动调度服务。' >&2
+        exit 1
+      fi
+      if [[ ! "$scheduler_version_record_count" =~ ^[0-9]+$ ]] || ((scheduler_version_record_count == 0)); then
+        echo 'DolphinScheduler 版本表 t_ds_version 没有记录；未启动调度服务。' >&2
+        exit 1
+      fi
       echo "DolphinScheduler 元数据表数量为 $scheduler_tables，跳过初始化。"
     fi
     "${scheduler_compose[@]}" up -d --wait --wait-timeout 900
