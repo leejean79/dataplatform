@@ -38,6 +38,9 @@ derby.log
 !.env.example
 *.pem
 
+# DataHub administrator credentials, created only on the server.
+deploy/conf/datahub/user.props
+
 # 前端 / Frontend
 node_modules/
 dp-portal-web/dist/
