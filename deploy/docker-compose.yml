@@ -542,7 +542,7 @@ services:
     networks: [dp-net]
     ports: ['127.0.0.1:9002:9002']
     volumes:
-      - ./conf/datahub/user.props:/etc/datahub/plugins/frontend/auth/user.props:ro
+      - ./conf/datahub/user.props:/datahub-frontend/conf/user.props:ro
     depends_on:
       datahub-gms: {condition: service_healthy}
     healthcheck:

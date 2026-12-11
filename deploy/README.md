@@ -255,12 +255,13 @@ bash deploy/scripts/dp-down.sh scheduler
 
 负责人首次部署前，应将 `.env.example` 中新增的 DataHub 镜像变量、`DATAHUB_VERSION`、`UI_INGESTION_DEFAULT_CLI_VERSION`、四个 DataHub 密钥变量以及现有的 `DATAHUB_DB_PASSWORD` 写入服务器 `deploy/.env`。密钥由 `openssl rand -hex 32` 生成；不得使用 `.env.example` 中的示例值。DataHub 账号只使用 `datahub`，不得改用 MySQL root 账号。
 
-管理员凭据文件由负责人在服务器 `/opt/dataplatform` 创建。DataHub v1.7.0 文档指定前端凭据文件挂载到容器内 `/etc/datahub/plugins/frontend/auth/user.props`。按以下步骤复制模板、填入一行 `datahub:<负责人设置的密码>` 并收紧权限；该文件已被 Git 忽略，不应提交。
+管理员凭据文件由负责人在服务器 `/opt/dataplatform` 创建。DataHub v1.7.0 的前端应用用户编号为 `100`，该编号通过在前端镜像中执行 `id -u` 确认。凭据文件只读挂载到容器内 `/datahub-frontend/conf/user.props`，覆盖镜像自带的默认凭据文件。按以下步骤复制模板、填入一行 `datahub:<负责人设置的密码>`，将属主设为应用用户编号并设置为仅属主可读；该文件已被 Git 忽略，不应提交。
 
 ```bash
 mkdir -p deploy/conf/datahub
 cp deploy/conf/datahub/user.props.example deploy/conf/datahub/user.props
-chmod 600 deploy/conf/datahub/user.props
+sudo chown 100 deploy/conf/datahub/user.props
+sudo chmod 400 deploy/conf/datahub/user.props
 ```
 
 通过 SSH 隧道访问页面。先在本地终端执行以下命令并保持隧道运行，再在服务器终端访问 `http://127.0.0.1:9002/login`。用户名为 `datahub`，密码由负责人写入 `user.props`。
@@ -275,7 +276,7 @@ ssh -N -L 9002:127.0.0.1:9002 dp-ecs
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile governance --profile core --profile realtime up -d --force-recreate --wait datahub-frontend
 ```
 
-DataHub v1.7.0 的前端登录接口为 `POST /authenticate`。元数据服务的 Rest.li 写入接口为 `POST /aspects?action=ingestProposal`，实体读取接口为 `GET /entitiesV2/<编码后的实体 URN>`，搜索接口为 `POST /entities?action=search`；容器网络内的服务地址分别使用 `http://datahub-frontend:9002` 和 `http://datahub-gms:8080`。本任务的验收通过元数据服务写入，再用搜索接口读取测试实体。
+DataHub v1.7.0 的前端登录接口为 `POST /logIn`，请求体是包含 `username` 与 `password` 的 JSON。元数据服务的 Rest.li 写入接口为 `POST /aspects?action=ingestProposal`，实体读取接口为 `GET /entitiesV2/<编码后的实体 URN>`，搜索接口为 `POST /entities?action=search`；容器网络内的服务地址分别使用 `http://datahub-frontend:9002` 和 `http://datahub-gms:8080`。本任务的验收通过元数据服务写入，再用搜索接口读取测试实体。
 
 所有 DataHub 服务使用 `governance` profile，Web 端口只绑定到 `127.0.0.1:9002` 与 `127.0.0.1:8080`。OpenSearch 的 9200 端口以及元数据服务的 4319 端口不发布到宿主机。OpenSearch、GMS、前端和动作服务的轻量健康探测间隔为 20 秒；初始化服务是短时运行的作业，不配置长期健康检查。
 
