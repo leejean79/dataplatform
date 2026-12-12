@@ -53,8 +53,9 @@ if [[ "$group" == governance ]]; then
     'curl -fsS http://localhost:8080/health >/dev/null'
   check datahub-frontend 'DataHub 前端可以访问' bash -ec \
     'curl -fsS -o /dev/null http://localhost:9002/'
+  check datahub-frontend '前端应用用户可以读取管理员凭据文件' bash -ec 'test -r /datahub-frontend/conf/user.props'
   check datahub-actions '动作服务主进程仍在运行' sh -ec \
-    'test -s /proc/1/cmdline'
+    'ps -Ao args= | grep -q "[d]atahub-actions actions"'
   check kafka 'Kafka 中存在 DataHub 元数据主题' bash -o pipefail -c \
     '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -Fx MetadataChangeLog_Versioned_v1'
   check mysql 'MySQL 中存在 DataHub 元数据表' bash -o pipefail -c \
